@@ -1,0 +1,6 @@
+1. Highest revenue-generating product type: skincare.
+2. Supplier with the highest average defect rate: Supplier 5.
+3. Supplier with the longest average lead time: Supplier 3.
+4. Carrier with the highest average shipping cost: Carrier C.
+5. Product type with the lowest average stock level: skincare.
+6. Product type with the highest estimated profit: skincare.

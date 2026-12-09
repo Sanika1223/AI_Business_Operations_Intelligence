@@ -1,0 +1,17 @@
+CONSOLIDATED BUSINESS INSIGHTS
+==================================================
+
+1. Manufacturing: Drilling has the highest average production cost among the analyzed operations.
+
+2. Operational Costs: raw_material_cost_inr is the largest contributor to the analyzed manufacturing cost components.
+
+3. Supply Chain: Supplier 1 has the lowest average defect rate among the suppliers analyzed.
+
+4. Supply Chain: Supplier 3 has the highest average supplier lead time.
+
+5. Predictive Maintenance: Product type L has the highest observed machine failure rate.
+
+6. Predictive Maintenance: torque_nm is the most influential feature in the Random Forest model.
+
+7. Machine Learning: Random Forest achieved the highest F1-score among the evaluated models.
+

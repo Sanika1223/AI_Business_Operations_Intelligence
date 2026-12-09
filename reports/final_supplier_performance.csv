@@ -1,0 +1,6 @@
+supplier_name,average_lead_time,average_shipping_time,average_defect_rate,average_shipping_cost,total_orders
+Supplier 1,14.78,6.07,1.8,5.51,27
+Supplier 4,15.22,5.56,2.34,5.76,18
+Supplier 2,18.55,5.5,2.36,5.74,22
+Supplier 3,20.13,5.2,2.47,4.79,15
+Supplier 5,18.06,6.22,2.67,5.79,18

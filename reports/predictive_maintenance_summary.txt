@@ -1,0 +1,33 @@
+
+PREDICTIVE MAINTENANCE ANALYSIS SUMMARY
+======================================
+
+Dataset:
+AI4I Predictive Maintenance Dataset
+
+Total Records: 10000
+
+Target Variable: machine_failure
+
+Machine Learning Models:
+1. Logistic Regression
+2. Random Forest
+
+Model Performance:
+              Model  Accuracy  Precision  Recall  F1 Score  ROC-AUC
+Logistic Regression    0.8245     0.1418  0.8235    0.2419   0.9070
+      Random Forest    0.9820     0.7500  0.7059    0.7273   0.9701
+
+Most Important Random Forest Feature:
+torque_nm
+
+Feature Importance Score:
+0.3270
+
+Project Objective:
+Identify machine failure patterns and develop classification
+models to support predictive maintenance planning.
+
+Limitation:
+The models are prototypes and require further validation
+before real-world deployment.

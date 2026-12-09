@@ -1,0 +1,6 @@
+operation_type_hybrid,total_jobs,average_processing_time,average_energy_consumption,average_production_cost
+Lathe,212,71.17,8.48,1592.23
+Grinding,208,73.37,8.49,1569.88
+Milling,201,70.21,8.25,1586.57
+Additive,190,70.61,8.55,1582.64
+Drilling,189,71.47,8.86,1641.86

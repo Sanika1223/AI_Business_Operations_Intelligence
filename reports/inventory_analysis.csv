@@ -1,0 +1,4 @@
+product_type,average_stock_level,minimum_stock_level,maximum_stock_level,total_products_sold
+skincare,40.2,1,96,20731
+haircare,48.35,0,100,13611
+cosmetics,58.65,4,100,11757

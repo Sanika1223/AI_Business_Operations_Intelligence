@@ -1,0 +1,5 @@
+transportation_modes,total_records,average_shipping_time,average_shipping_cost
+Road,29,4.72,5.54
+Rail,28,6.57,5.47
+Air,26,5.12,6.02
+Sea,17,7.12,4.97
