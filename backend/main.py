@@ -10,6 +10,7 @@ import shap
 import numpy as np
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from business_insights import (
@@ -17,44 +18,94 @@ from business_insights import (
     get_business_filter_options
 )
 
+
 # ==========================================
 # PROJECT PATHS
 # ==========================================
 
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = BASE_DIR.parent
-MODELS_DIR = PROJECT_DIR / "models"
 
+MODEL_PATH = PROJECT_DIR / "models" / "random_forest_maintenance.pkl"
+METADATA_PATH = PROJECT_DIR / "models" / "model_metadata.pkl"
 DATABASE_PATH = PROJECT_DIR / "database" / "predictions.db"
-DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 
 # ==========================================
-# LOAD AI MODEL AND METADATA
+# FASTAPI APPLICATION
 # ==========================================
 
-model = joblib.load(
-    MODELS_DIR / "random_forest_maintenance.pkl"
+app = FastAPI(
+    title="OpsIntel - AI Business Operations Intelligence",
+    description=(
+        "AI-powered predictive maintenance and manufacturing "
+        "business intelligence API."
+    ),
+    version="2.3.0"
 )
 
-metadata = joblib.load(
-    MODELS_DIR / "model_metadata.pkl"
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173"
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"]
 )
 
-FEATURE_COLUMNS = metadata["feature_columns"]
-PRODUCT_CATEGORIES = metadata["product_type_categories"]
 
-FAILURE_CLASS_INDEX = list(model.classes_).index(1)
+# ==========================================
+# LOAD MACHINE LEARNING MODEL
+# ==========================================
 
-explainer = shap.TreeExplainer(model)
+try:
+    model = joblib.load(MODEL_PATH)
+    metadata = joblib.load(METADATA_PATH)
 
-print("Random Forest model loaded successfully!")
-print("SHAP Explainer initialized successfully!")
+    FEATURE_COLUMNS = metadata["feature_columns"]
+    PRODUCT_TYPE_CATEGORIES = metadata["product_type_categories"]
+
+    MODEL_LOADED = True
+
+except Exception as error:
+    model = None
+    metadata = {}
+    FEATURE_COLUMNS = []
+    PRODUCT_TYPE_CATEGORIES = []
+
+    MODEL_LOADED = False
+    print(f"Model loading error: {error}")
 
 
 # ==========================================
-# SQLITE DATABASE
+# INITIALIZE SHAP EXPLAINER
 # ==========================================
+
+try:
+    if MODEL_LOADED:
+        explainer = shap.TreeExplainer(model)
+        SHAP_LOADED = True
+    else:
+        explainer = None
+        SHAP_LOADED = False
+
+except Exception as error:
+    explainer = None
+    SHAP_LOADED = False
+    print(f"SHAP initialization error: {error}")
+
+
+# ==========================================
+# DATABASE CONNECTION
+# ==========================================
+
+DATABASE_PATH.parent.mkdir(
+    parents=True,
+    exist_ok=True
+)
+
 
 def get_connection():
     connection = sqlite3.connect(DATABASE_PATH)
@@ -62,42 +113,66 @@ def get_connection():
     return connection
 
 
+# ==========================================
+# INITIALIZE SQLITE DATABASE
+# ==========================================
+
 def initialize_database():
-    with get_connection() as connection:
+
+    connection = get_connection()
+
+    try:
         connection.execute("""
             CREATE TABLE IF NOT EXISTS prediction_history (
+
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+
                 created_at TEXT NOT NULL,
+
                 machine_inputs TEXT NOT NULL,
+
                 prediction INTEGER NOT NULL,
+
                 result TEXT NOT NULL,
+
                 failure_probability REAL NOT NULL,
+
                 explanation TEXT NOT NULL
+
             )
         """)
 
-    print("SQLite database initialized successfully!")
+        connection.commit()
+
+    finally:
+        connection.close()
 
 
 initialize_database()
 
 
 # ==========================================
-# SAVE PREDICTION TO DATABASE
+# SAVE PREDICTION HISTORY
 # ==========================================
 
 def save_prediction(
-    inputs,
+    machine_inputs,
     prediction,
     result,
     failure_probability,
     explanation
 ):
 
-    created_at = datetime.now(timezone.utc).isoformat()
+    connection = get_connection()
 
-    with get_connection() as connection:
-        cursor = connection.execute("""
+    created_at = datetime.now(
+        timezone.utc
+    ).isoformat()
+
+    try:
+
+        cursor = connection.execute(
+            """
             INSERT INTO prediction_history (
                 created_at,
                 machine_inputs,
@@ -107,262 +182,86 @@ def save_prediction(
                 explanation
             )
             VALUES (?, ?, ?, ?, ?, ?)
-        """, (
-            created_at,
-            json.dumps(inputs),
-            prediction,
-            result,
-            failure_probability,
-            json.dumps(explanation)
-        ))
-
-        prediction_id = cursor.lastrowid
-
-    return prediction_id, created_at
-
-
-# ==========================================
-# SHAP EXPLANATION
-# ==========================================
-
-def get_shap_contributions(input_encoded):
-
-    shap_values = explainer.shap_values(input_encoded)
-
-    if isinstance(shap_values, list):
-        class_shap_values = shap_values[FAILURE_CLASS_INDEX]
-
-    else:
-        shap_array = np.asarray(shap_values)
-
-        if shap_array.ndim == 3:
-            class_shap_values = shap_array[:, :, FAILURE_CLASS_INDEX]
-
-        elif shap_array.ndim == 2:
-            class_shap_values = shap_array
-
-        else:
-            raise ValueError(
-                f"Unexpected SHAP output shape: {shap_array.shape}"
+            """,
+            (
+                created_at,
+                json.dumps(machine_inputs),
+                int(prediction),
+                result,
+                float(failure_probability),
+                json.dumps(explanation)
             )
-
-    contributions = np.asarray(class_shap_values)[0].flatten()
-
-    if len(contributions) != len(FEATURE_COLUMNS):
-        raise ValueError(
-            "SHAP contribution count does not match model features."
         )
 
-    explanation = []
+        connection.commit()
 
-    for feature, value, contribution in zip(
-        FEATURE_COLUMNS,
-        input_encoded.iloc[0].values,
-        contributions
-    ):
-
-        explanation.append({
-            "feature": feature,
-            "input_value": float(value),
-            "shap_value": round(float(contribution), 6),
-            "impact": (
-                "Increases failure prediction"
-                if contribution > 0
-                else "Decreases failure prediction"
-                if contribution < 0
-                else "No contribution"
-            )
-        })
-
-    explanation.sort(
-        key=lambda item: abs(item["shap_value"]),
-        reverse=True
-    )
-
-    return explanation
-
-
-# ==========================================
-# MAINTENANCE RECOMMENDATION ENGINE
-# ==========================================
-
-def generate_recommendations(
-    inputs,
-    prediction,
-    failure_probability,
-    explanation
-):
-
-    recommendations = []
-
-    # Identify the strongest positive SHAP contributors.
-    risk_features = [
-        item for item in explanation
-        if item["shap_value"] > 0
-    ]
-
-    # Risk level based on model output.
-    if prediction == 1:
-        risk_level = "High"
-        priority = "Immediate inspection recommended"
-
-    elif failure_probability >= 0.30:
-        risk_level = "Elevated"
-        priority = "Schedule a preventive inspection"
-
-    else:
-        risk_level = "Low"
-        priority = "Continue routine monitoring"
-
-    # Tool wear recommendation.
-    tool_wear = inputs["tool_wear_min"]
-
-    if tool_wear >= 200:
-        recommendations.append({
-            "title": "Inspect Tool Wear",
-            "category": "Equipment Maintenance",
-            "priority": "High",
-            "reason": (
-                f"Tool wear is {tool_wear} minutes. "
-                "Inspect the tool and assess whether replacement is needed."
-            ),
-            "action": (
-                "Arrange a tool condition inspection and follow "
-                "the manufacturer's replacement limits."
-            )
-        })
-
-    elif tool_wear >= 150:
-        recommendations.append({
-            "title": "Monitor Tool Condition",
-            "category": "Preventive Maintenance",
-            "priority": "Medium",
-            "reason": (
-                f"Tool wear is {tool_wear} minutes. "
-                "Closer monitoring may help identify deterioration."
-            ),
-            "action": (
-                "Increase inspection frequency and review tool wear trends."
-            )
-        })
-
-    # Torque recommendation.
-    torque = inputs["torque_nm"]
-
-    if torque >= 60:
-        recommendations.append({
-            "title": "Review Machine Torque",
-            "category": "Machine Performance",
-            "priority": "High",
-            "reason": (
-                f"Recorded torque is {torque} Nm. "
-                "Review the machine load and operating conditions."
-            ),
-            "action": (
-                "Inspect load conditions and compare torque with "
-                "the equipment manufacturer's operating limits."
-            )
-        })
-
-    # Temperature difference recommendation.
-    temperature_difference = (
-        inputs["process_temperature_k"]
-        - inputs["air_temperature_k"]
-    )
-
-    if temperature_difference >= 12:
-        recommendations.append({
-            "title": "Review Temperature Conditions",
-            "category": "Process Monitoring",
-            "priority": "Medium",
-            "reason": (
-                f"The process-to-air temperature difference is "
-                f"{temperature_difference:.2f} K."
-            ),
-            "action": (
-                "Check temperature sensors, cooling performance "
-                "and process operating conditions."
-            )
-        })
-
-    # SHAP-based recommendation.
-    for feature in risk_features[:2]:
-
-        feature_name = feature["feature"]
-
-        feature_titles = {
-            "tool_wear_min": "Tool Wear Contributes to Model Risk",
-            "torque_nm": "Torque Contributes to Model Risk",
-            "rotational_speed_rpm": "Rotational Speed Contributes to Model Risk",
-            "air_temperature_k": "Air Temperature Contributes to Model Risk",
-            "process_temperature_k": "Process Temperature Contributes to Model Risk",
-            "type_L": "Product Type L Contributes to Model Risk",
-            "type_M": "Product Type M Contributes to Model Risk"
+        return {
+            "id": cursor.lastrowid,
+            "created_at": created_at
         }
 
-        recommendations.append({
-            "title": feature_titles.get(
-                feature_name,
-                f"Review {feature_name}"
-            ),
-            "category": "SHAP Model Explanation",
-            "priority": "High" if prediction == 1 else "Medium",
-            "reason": (
-                f"{feature_name} has a positive SHAP contribution "
-                f"of {feature['shap_value']:.5f}, meaning it pushes "
-                "the model output toward the failure class."
-            ),
-            "action": (
-                "Review this parameter against equipment operating "
-                "limits and historical machine performance."
+    finally:
+        connection.close()
+
+
+# ==========================================
+# READ PREDICTION HISTORY
+# ==========================================
+
+def get_prediction_history(limit=100):
+
+    connection = get_connection()
+
+    try:
+
+        rows = connection.execute(
+            """
+            SELECT *
+            FROM prediction_history
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (limit,)
+        ).fetchall()
+
+        history = []
+
+        for row in rows:
+
+            failure_probability = float(
+                row["failure_probability"]
             )
-        })
 
-    # Default recommendation.
-    if not recommendations:
-        recommendations.append({
-            "title": "Continue Routine Monitoring",
-            "category": "Operational Monitoring",
-            "priority": "Low",
-            "reason": (
-                "No specific maintenance trigger was identified "
-                "by the current recommendation rules."
-            ),
-            "action": (
-                "Continue scheduled maintenance and monitor "
-                "machine operating parameters."
-            )
-        })
+            history.append({
+                "id": row["id"],
+                "date": row["created_at"],
+                "inputs": json.loads(row["machine_inputs"]),
+                "prediction": row["prediction"],
+                "result": row["result"],
+                "failure_probability": failure_probability,
+                "failure_probability_percentage": round(
+                    failure_probability * 100,
+                    2
+                ),
+                "explanation": json.loads(row["explanation"])
+            })
 
-    return {
-        "risk_level": risk_level,
-        "priority": priority,
-        "recommendation_count": len(recommendations),
-        "recommendations": recommendations
-    }
+        return history
+
+    finally:
+        connection.close()
 
 
 # ==========================================
-# FASTAPI APPLICATION
-# ==========================================
-
-app = FastAPI(
-    title="AI Business Operations Intelligence",
-    description=(
-        "Machine failure prediction using Random Forest, "
-        "SHAP Explainable AI, SQLite history and maintenance recommendations."
-    ),
-    version="2.1.0"
-)
-
-
-# ==========================================
-# INPUT SCHEMA
+# MACHINE INPUT VALIDATION
 # ==========================================
 
 class MachineInput(BaseModel):
 
-    type: str
+    type: str = Field(
+        default="M",
+        pattern="^[LMH]$"
+    )
 
     air_temperature_k: float = Field(gt=0)
 
@@ -376,14 +275,324 @@ class MachineInput(BaseModel):
 
 
 # ==========================================
-# ROOT ENDPOINT
+# PREPARE MACHINE DATA FOR MODEL
+# ==========================================
+
+def prepare_input_data(machine_data):
+
+    input_df = pd.DataFrame([machine_data])
+
+    input_df = pd.get_dummies(
+        input_df,
+        columns=["type"],
+        drop_first=True,
+        dtype=int
+    )
+
+    input_df = input_df.reindex(
+        columns=FEATURE_COLUMNS,
+        fill_value=0
+    )
+
+    return input_df
+
+
+# ==========================================
+# GET FAILURE CLASS PROBABILITY
+# ==========================================
+
+def get_failure_probability(input_df):
+
+    probabilities = model.predict_proba(input_df)[0]
+
+    classes = list(model.classes_)
+
+    if 1 not in classes:
+        return 0.0
+
+    failure_index = classes.index(1)
+
+    return float(probabilities[failure_index])
+
+
+# ==========================================
+# GET SHAP CONTRIBUTIONS
+# ==========================================
+
+def get_shap_contributions(input_df):
+
+    if not SHAP_LOADED:
+        return []
+
+    shap_values = explainer.shap_values(input_df)
+
+    if isinstance(shap_values, list):
+
+        if len(shap_values) > 1:
+            values = np.asarray(shap_values[1])
+        else:
+            values = np.asarray(shap_values[0])
+
+    else:
+
+        values = np.asarray(shap_values)
+
+        if values.ndim == 3:
+
+            if values.shape[-1] > 1:
+                values = values[:, :, 1]
+            else:
+                values = values[:, :, 0]
+
+    values = values.reshape(-1)
+
+    feature_names = list(input_df.columns)
+
+    contributions = []
+
+    for feature, shap_value in zip(
+        feature_names,
+        values
+    ):
+
+        contributions.append({
+            "feature": feature,
+            "shap_value": float(shap_value),
+            "impact": (
+                "Increases failure prediction"
+                if shap_value > 0
+                else "Decreases failure prediction"
+            )
+        })
+
+    contributions.sort(
+        key=lambda item: abs(item["shap_value"]),
+        reverse=True
+    )
+
+    return contributions[:5]
+
+
+# ==========================================
+# MAINTENANCE RECOMMENDATION ENGINE
+# ==========================================
+
+def generate_recommendations(
+    machine_inputs,
+    prediction,
+    failure_probability,
+    explanation
+):
+
+    recommendations = []
+
+    tool_wear = machine_inputs["tool_wear_min"]
+    torque = machine_inputs["torque_nm"]
+
+    air_temperature = machine_inputs["air_temperature_k"]
+    process_temperature = machine_inputs["process_temperature_k"]
+
+    temperature_difference = (
+        process_temperature - air_temperature
+    )
+
+    # TOOL WEAR RULES
+
+    if tool_wear >= 200:
+
+        recommendations.append({
+            "category": "Tool Condition",
+            "title": "Inspect High Tool Wear",
+            "priority": "High",
+            "reason": (
+                f"Tool wear is currently {tool_wear} minutes, "
+                "which exceeds the configured inspection threshold."
+            ),
+            "action": (
+                "Inspect the cutting tool and assess whether "
+                "replacement is required."
+            )
+        })
+
+    elif tool_wear >= 150:
+
+        recommendations.append({
+            "category": "Tool Condition",
+            "title": "Monitor Tool Wear",
+            "priority": "Medium",
+            "reason": (
+                f"Tool wear is currently {tool_wear} minutes."
+            ),
+            "action": (
+                "Monitor tool condition and schedule an inspection."
+            )
+        })
+
+    # TORQUE RULE
+
+    if torque >= 60:
+
+        recommendations.append({
+            "category": "Machine Performance",
+            "title": "Review Machine Torque",
+            "priority": "High",
+            "reason": (
+                f"Recorded torque is {torque} Nm, "
+                "above the configured review threshold."
+            ),
+            "action": (
+                "Inspect machine loading and operating conditions."
+            )
+        })
+
+    # TEMPERATURE RULE
+
+    if temperature_difference >= 12:
+
+        recommendations.append({
+            "category": "Temperature Monitoring",
+            "title": "Review Temperature Difference",
+            "priority": "Medium",
+            "reason": (
+                f"The process and air temperature difference "
+                f"is {temperature_difference:.2f} K."
+            ),
+            "action": (
+                "Review temperature readings and cooling conditions."
+            )
+        })
+
+    # SHAP-BASED RECOMMENDATIONS
+
+    feature_actions = {
+        "tool_wear_min": (
+            "Tool Condition",
+            "Review Tool Wear Contribution",
+            "Inspect tool condition and monitor wear progression."
+        ),
+        "torque_nm": (
+            "Machine Performance",
+            "Review Torque Contribution",
+            "Review torque readings and machine operating load."
+        ),
+        "rotational_speed_rpm": (
+            "Machine Performance",
+            "Review Rotational Speed",
+            "Check whether rotational speed is appropriate "
+            "for the operating process."
+        ),
+        "air_temperature_k": (
+            "Temperature Monitoring",
+            "Review Air Temperature",
+            "Check air temperature readings and cooling conditions."
+        ),
+        "process_temperature_k": (
+            "Temperature Monitoring",
+            "Review Process Temperature",
+            "Monitor process temperature and operating conditions."
+        ),
+        "type_L": (
+            "Product Configuration",
+            "Review Product Type Contribution",
+            "Review the operating requirements for this product type."
+        ),
+        "type_M": (
+            "Product Configuration",
+            "Review Product Type Contribution",
+            "Review the operating requirements for this product type."
+        )
+    }
+
+    positive_contributors = [
+        item for item in explanation
+        if item["shap_value"] > 0
+    ]
+
+    for item in positive_contributors[:2]:
+
+        feature = item["feature"]
+
+        if feature not in feature_actions:
+            continue
+
+        category, title, action = feature_actions[feature]
+
+        recommendations.append({
+            "category": category,
+            "title": title,
+            "priority": "Medium",
+            "reason": (
+                f"{feature} contributed positively to the "
+                "model's failure prediction."
+            ),
+            "action": action
+        })
+
+    # DEFAULT RECOMMENDATION
+
+    if not recommendations:
+
+        recommendations.append({
+            "category": "Routine Monitoring",
+            "title": "Continue Routine Monitoring",
+            "priority": "Low",
+            "reason": (
+                "No configured maintenance recommendation "
+                "rules were triggered."
+            ),
+            "action": (
+                "Continue regular machine monitoring and "
+                "scheduled preventive maintenance."
+            )
+        })
+
+    # RISK LEVEL
+
+    if prediction == 1:
+        risk_level = "High"
+
+    elif failure_probability >= 0.30:
+        risk_level = "Elevated"
+
+    else:
+        risk_level = "Low"
+
+    # OVERALL PRIORITY
+
+    priorities = [
+        item["priority"]
+        for item in recommendations
+    ]
+
+    if "High" in priorities:
+        overall_priority = "High"
+
+    elif "Medium" in priorities:
+        overall_priority = "Medium"
+
+    else:
+        overall_priority = "Low"
+
+    return {
+        "risk_level": risk_level,
+        "priority": overall_priority,
+        "recommendation_count": len(recommendations),
+        "recommendations": recommendations
+    }
+
+
+# ==========================================
+# HOME ENDPOINT
 # ==========================================
 
 @app.get("/")
 def home():
 
     return {
-        "message": "AI Business Operations Intelligence API is running!"
+        "application": "OpsIntel",
+        "description": "AI Business Operations Intelligence",
+        "version": "2.3.0",
+        "status": "running"
     }
 
 
@@ -396,8 +605,8 @@ def health_check():
 
     return {
         "status": "healthy",
-        "model_loaded": True,
-        "shap_loaded": True,
+        "model_loaded": MODEL_LOADED,
+        "shap_loaded": SHAP_LOADED,
         "database": "connected"
     }
 
@@ -407,81 +616,68 @@ def health_check():
 # ==========================================
 
 @app.post("/predict")
-def predict_machine_failure(data: MachineInput):
+def predict_machine_failure(machine: MachineInput):
 
-    if data.type not in PRODUCT_CATEGORIES:
-
+    if not MODEL_LOADED:
         raise HTTPException(
-            status_code=400,
-            detail=f"Invalid product type. Allowed values: {PRODUCT_CATEGORIES}"
+            status_code=503,
+            detail="Machine learning model is unavailable."
         )
+
+    machine_data = machine.model_dump()
 
     try:
 
-        input_data = pd.DataFrame([data.model_dump()])
+        input_df = prepare_input_data(machine_data)
 
-        input_data["type"] = pd.Categorical(
-            input_data["type"],
-            categories=PRODUCT_CATEGORIES
+        prediction = int(
+            model.predict(input_df)[0]
         )
 
-        input_encoded = pd.get_dummies(
-            input_data,
-            columns=["type"],
-            drop_first=True,
-            dtype=int
+        failure_probability = get_failure_probability(
+            input_df
         )
 
-        input_encoded = input_encoded.reindex(
-            columns=FEATURE_COLUMNS,
-            fill_value=0
-        )
-
-        prediction = int(model.predict(input_encoded)[0])
-
-        probabilities = model.predict_proba(input_encoded)[0]
-
-        failure_probability = float(
-            probabilities[FAILURE_CLASS_INDEX]
-        )
-
-        prediction_result = (
-            "Machine Failure Predicted"
+        result = (
+            "Machine Failure Detected"
             if prediction == 1
-            else "No Machine Failure Predicted"
+            else "Machine Operating Normally"
         )
 
-        shap_explanation = get_shap_contributions(input_encoded)
-
-        recommendation_data = generate_recommendations(
-            inputs=data.model_dump(),
-            prediction=prediction,
-            failure_probability=failure_probability,
-            explanation=shap_explanation
+        explanation = get_shap_contributions(
+            input_df
         )
 
-        # Save prediction to SQLite.
-        prediction_id, created_at = save_prediction(
-            inputs=data.model_dump(),
+        maintenance = generate_recommendations(
+            machine_data,
+            prediction,
+            failure_probability,
+            explanation
+        )
+
+        saved_record = save_prediction(
+            machine_inputs=machine_data,
             prediction=prediction,
-            result=prediction_result,
+            result=result,
             failure_probability=failure_probability,
-            explanation=shap_explanation[:5]
+            explanation=explanation
         )
 
         return {
-            "id": prediction_id,
-            "created_at": created_at,
+            "id": saved_record["id"],
+            "created_at": saved_record["created_at"],
             "prediction": prediction,
-            "result": prediction_result,
+            "result": result,
             "failure_probability": round(
-                failure_probability, 4
+                failure_probability,
+                6
             ),
             "failure_probability_percentage": round(
-                failure_probability * 100, 2
+                failure_probability * 100,
+                2
             ),
-            "explanation": shap_explanation[:5],
-            "recommendations": recommendation_data
+            "explanation": explanation,
+            "recommendations": maintenance["recommendations"]
         }
 
     except HTTPException:
@@ -491,65 +687,47 @@ def predict_machine_failure(data: MachineInput):
 
         raise HTTPException(
             status_code=500,
-            detail=f"Prediction failed: {str(error)}"
+            detail=f"Prediction error: {str(error)}"
         )
 
 
 # ==========================================
-# GET MAINTENANCE RECOMMENDATIONS
+# MAINTENANCE RECOMMENDATIONS
 # ==========================================
 
 @app.get("/recommendations")
-def get_recommendations():
+def get_maintenance_recommendations():
 
     try:
 
-        with get_connection() as connection:
-
-            rows = connection.execute("""
-                SELECT *
-                FROM prediction_history
-                ORDER BY id DESC
-                LIMIT 100
-            """).fetchall()
-
-        if not rows:
-            return {
-                "total_assessments": 0,
-                "message": "No prediction records available.",
-                "assessments": []
-            }
+        history = get_prediction_history(limit=100)
 
         assessments = []
 
-        for row in rows:
+        for item in history:
 
-            inputs = json.loads(row["machine_inputs"])
-            explanation = json.loads(row["explanation"])
-
-            recommendation_data = generate_recommendations(
-                inputs=inputs,
-                prediction=row["prediction"],
-                failure_probability=row["failure_probability"],
-                explanation=explanation
+            maintenance = generate_recommendations(
+                machine_inputs=item["inputs"],
+                prediction=item["prediction"],
+                failure_probability=item["failure_probability"],
+                explanation=item["explanation"]
             )
 
             assessments.append({
-                "id": row["id"],
-                "date": row["created_at"],
-                "result": row["result"],
-                "prediction": row["prediction"],
-                "failure_probability_percentage": round(
-                    row["failure_probability"] * 100, 2
+                "id": item["id"],
+                "date": item["date"],
+                "result": item["result"],
+                "prediction": item["prediction"],
+                "failure_probability": item["failure_probability"],
+                "failure_probability_percentage": (
+                    item["failure_probability_percentage"]
                 ),
-                "risk_level": recommendation_data["risk_level"],
-                "priority": recommendation_data["priority"],
-                "recommendation_count": recommendation_data[
-                    "recommendation_count"
-                ],
-                "recommendations": recommendation_data[
-                    "recommendations"
-                ]
+                "risk_level": maintenance["risk_level"],
+                "priority": maintenance["priority"],
+                "recommendation_count": (
+                    maintenance["recommendation_count"]
+                ),
+                "recommendations": maintenance["recommendations"]
             })
 
         return {
@@ -561,7 +739,7 @@ def get_recommendations():
 
         raise HTTPException(
             status_code=500,
-            detail=f"Unable to generate recommendations: {str(error)}"
+            detail=f"Unable to load recommendations: {str(error)}"
         )
 
 
@@ -570,35 +748,11 @@ def get_recommendations():
 # ==========================================
 
 @app.get("/history")
-def get_prediction_history():
+def get_history():
 
     try:
 
-        with get_connection() as connection:
-
-            rows = connection.execute("""
-                SELECT *
-                FROM prediction_history
-                ORDER BY id DESC
-                LIMIT 100
-            """).fetchall()
-
-        history = []
-
-        for row in rows:
-
-            history.append({
-                "id": row["id"],
-                "date": row["created_at"],
-                "inputs": json.loads(row["machine_inputs"]),
-                "prediction": row["prediction"],
-                "result": row["result"],
-                "failure_probability": row["failure_probability"],
-                "failure_probability_percentage": round(
-                    row["failure_probability"] * 100, 2
-                ),
-                "explanation": json.loads(row["explanation"])
-            })
+        history = get_prediction_history(limit=100)
 
         return {
             "total": len(history),
@@ -609,26 +763,78 @@ def get_prediction_history():
 
         raise HTTPException(
             status_code=500,
-            detail=f"Unable to retrieve history: {str(error)}"
+            detail=f"Unable to load history: {str(error)}"
         )
 
 
 # ==========================================
-# CLEAR PREDICTION HISTORY
+# DELETE ONE PREDICTION
 # ==========================================
 
-@app.delete("/history")
-def clear_prediction_history():
+@app.delete("/history/{prediction_id}")
+def delete_prediction(prediction_id: int):
+
+    connection = get_connection()
 
     try:
 
-        with get_connection() as connection:
+        cursor = connection.execute(
+            """
+            DELETE FROM prediction_history
+            WHERE id = ?
+            """,
+            (prediction_id,)
+        )
 
-            connection.execute("""
-                DELETE FROM prediction_history
-            """)
+        connection.commit()
+
+        if cursor.rowcount == 0:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Prediction with ID {prediction_id} was not found."
+            )
 
         return {
+            "status": "success",
+            "deleted_id": prediction_id,
+            "message": (
+                f"Prediction #{prediction_id} deleted successfully."
+            )
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as error:
+
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unable to delete prediction: {str(error)}"
+        )
+
+    finally:
+        connection.close()
+
+
+# ==========================================
+# CLEAR ALL PREDICTION HISTORY
+# ==========================================
+
+@app.delete("/history")
+def clear_history():
+
+    connection = get_connection()
+
+    try:
+
+        connection.execute(
+            "DELETE FROM prediction_history"
+        )
+
+        connection.commit()
+
+        return {
+            "status": "success",
             "message": "Prediction history cleared successfully."
         }
 
@@ -638,23 +844,33 @@ def clear_prediction_history():
             status_code=500,
             detail=f"Unable to clear history: {str(error)}"
         )
-    
+
+    finally:
+        connection.close()
+
+
 # ==========================================
-# BUSINESS INTELLIGENCE API
+# BUSINESS INTELLIGENCE FILTER OPTIONS
 # ==========================================
 
 @app.get("/business-filter-options")
 def business_filter_options():
 
     try:
+
         return get_business_filter_options()
 
-    except Exception as e:
+    except Exception as error:
+
         raise HTTPException(
             status_code=500,
-            detail=f"Unable to load business filter options: {str(e)}"
+            detail=f"Unable to load business filter options: {str(error)}"
         )
 
+
+# ==========================================
+# BUSINESS INTELLIGENCE DASHBOARD
+# ==========================================
 
 @app.get("/business-insights")
 def business_insights(
@@ -664,14 +880,16 @@ def business_insights(
 ):
 
     try:
+
         return get_business_insights(
             job_status=job_status,
             machine=machine,
             operation_type=operation_type
         )
 
-    except Exception as e:
+    except Exception as error:
+
         raise HTTPException(
             status_code=500,
-            detail=f"Unable to generate business insights: {str(e)}"
+            detail=f"Unable to load business insights: {str(error)}"
         )

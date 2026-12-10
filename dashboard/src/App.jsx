@@ -26,7 +26,8 @@ import {
   TrendingUp,
   Package,
   IndianRupee,
-  Filter
+  Filter,
+  Trash2
 } from 'lucide-react'
 
 import {
@@ -119,6 +120,24 @@ function App() {
   const [businessLoading, setBusinessLoading] = useState(true)
   const [businessError, setBusinessError] = useState('')
 
+  // NAVIGATION
+  const [activeNav, setActiveNav] = useState('dashboard')
+
+  const navigateToSection = (section) => {
+    setActiveNav(section)
+
+    const sectionIds = {
+      dashboard: 'dashboard',
+      manufacturing: 'manufacturing',
+      predictions: 'predictions'
+    }
+
+    document.getElementById(sectionIds[section])?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start'
+    })
+  }
+
   // BUSINESS FILTERS
   const [filterOptions, setFilterOptions] = useState({
     job_status: [],
@@ -133,6 +152,7 @@ function App() {
   const [historyLoading, setHistoryLoading] = useState(true)
   const [error, setError] = useState('')
   const [historyError, setHistoryError] = useState('')
+  const [deletingPredictionId, setDeletingPredictionId] = useState(null)
 
   // LOAD PREDICTION HISTORY
   const loadHistory = async () => {
@@ -333,7 +353,64 @@ function App() {
     }
   }
 
-  // CLEAR SAVED PREDICTION HISTORY
+  // DELETE INDIVIDUAL PREDICTION
+  const deletePrediction = async (predictionId) => {
+    const confirmed = window.confirm(
+      `Are you sure you want to delete prediction #${predictionId}?`
+    )
+
+    if (!confirmed) return
+
+    try {
+      setDeletingPredictionId(predictionId)
+      setHistoryError('')
+
+      const response = await fetch(`/history/${predictionId}`, {
+        method: 'DELETE'
+      })
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(
+          data.detail || 'Unable to delete this prediction.'
+        )
+      }
+
+      // Immediately remove the deleted prediction from the UI.
+      setHistory((previous) =>
+        previous.filter((item) => item.id !== predictionId)
+      )
+
+      // Remove its corresponding maintenance assessment.
+      setAssessments((previous) =>
+        previous.filter((item) => item.id !== predictionId)
+      )
+
+      // Close the details modal if it belongs to the deleted record.
+      if (selectedHistoryItem?.id === predictionId) {
+        setSelectedHistoryItem(null)
+      }
+
+      // Clear the current result if it belongs to the deleted record.
+      if (result?.id === predictionId) {
+        setResult(null)
+      }
+
+      // Refresh history and maintenance recommendations.
+      await Promise.all([
+        loadHistory(),
+        loadRecommendations()
+      ])
+
+    } catch (err) {
+      setHistoryError(err.message)
+    } finally {
+      setDeletingPredictionId(null)
+    }
+  }
+
+  // CLEAR ALL SAVED PREDICTION HISTORY
   const clearHistory = async () => {
     const confirmed = window.confirm(
       'Are you sure you want to permanently delete all prediction history?'
@@ -447,8 +524,9 @@ function App() {
   return (
     <div className="app-shell">
 
-      {/* SIDEBAR */}
+      {/* TOP NAVIGATION */}
       <aside className="sidebar">
+
         <div className="brand">
           <div className="brand-icon">
             <BrainCircuit size={25} />
@@ -459,22 +537,36 @@ function App() {
           </div>
         </div>
 
-        <div className="sidebar-label">WORKSPACE</div>
+        <nav className="navbar-links">
 
-        <div className="nav-item active">
-          <Activity size={19} />
-          <span>Dashboard</span>
-        </div>
+          <button
+            type="button"
+            className={`nav-item ${activeNav === 'dashboard' ? 'active' : ''}`}
+            onClick={() => navigateToSection('dashboard')}
+          >
+            <Activity size={19} />
+            <span>Dashboard</span>
+          </button>
 
-        <div className="nav-item">
-          <Factory size={19} />
-          <span>Manufacturing</span>
-        </div>
+          <button
+            type="button"
+            className={`nav-item ${activeNav === 'manufacturing' ? 'active' : ''}`}
+            onClick={() => navigateToSection('manufacturing')}
+          >
+            <Factory size={19} />
+            <span>Manufacturing</span>
+          </button>
 
-        <div className="nav-item">
-          <BarChart3 size={19} />
-          <span>AI Predictions</span>
-        </div>
+          <button
+            type="button"
+            className={`nav-item ${activeNav === 'predictions' ? 'active' : ''}`}
+            onClick={() => navigateToSection('predictions')}
+          >
+            <BarChart3 size={19} />
+            <span>AI Predictions</span>
+          </button>
+
+        </nav>
 
         <div className="sidebar-bottom">
           <div className="system-status">
@@ -484,83 +576,15 @@ function App() {
               <small>Connected to backend</small>
             </div>
           </div>
-          <p>AI BUSINESS OPERATIONS INTELLIGENCE</p>
-          <span>Version 2.1.0</span>
         </div>
+
       </aside>
 
       {/* MAIN CONTENT */}
       <main className="main-content">
 
-        <header className="topbar">
-          <div>
-            <span className="breadcrumb">WORKSPACE / OVERVIEW</span>
-            <h1>Business Operations Intelligence</h1>
-            <p>AI-powered manufacturing monitoring and predictive insights.</p>
-          </div>
-
-          <div className="topbar-status">
-            <span className="status-dot"></span>
-            AI System Online
-          </div>
-        </header>
-
-        {/* WELCOME SECTION */}
-        <section className="welcome-section">
-          <div>
-            <span className="eyebrow">PREDICTIVE MAINTENANCE</span>
-            <h2>Machine Intelligence Center</h2>
-            <p>
-              Analyze machine conditions and identify potential failure
-              risks using machine learning and explainable AI.
-            </p>
-          </div>
-
-          <div className="welcome-icon">
-            <Factory size={42} />
-          </div>
-        </section>
-
-        {/* OVERVIEW CARDS */}
-        <section className="overview-grid">
-
-          <div className="overview-card">
-            <div className="overview-icon orange">
-              <BrainCircuit size={21} />
-            </div>
-            <div>
-              <span>AI MODEL</span>
-              <h3>Random Forest</h3>
-              <small>Supervised Machine Learning</small>
-            </div>
-          </div>
-
-          <div className="overview-card">
-            <div className="overview-icon purple">
-              <Activity size={21} />
-            </div>
-            <div>
-              <span>EXPLAINABILITY</span>
-              <h3>SHAP Analysis</h3>
-              <small>Feature contribution insights</small>
-            </div>
-          </div>
-
-          <div className="overview-card">
-            <div className="overview-icon green">
-              <Gauge size={21} />
-            </div>
-            <div>
-              <span>PREDICTION ENGINE</span>
-              <h3>API Connected</h3>
-              <small>FastAPI backend</small>
-            </div>
-          </div>
-
-        </section>
-
-        {/* BUSINESS INTELLIGENCE */}
-        <section className="business-section">
+        {/* BUSINESS INTELLIGENCE DASHBOARD */}
+        <section className="business-section" id="dashboard">
 
           <div className="business-section-heading">
             <div>
@@ -584,107 +608,6 @@ function App() {
             </div>
           )}
 
-          {/* BUSINESS FILTERS */}
-          <div className="business-filter-panel">
-
-            <div className="business-filter-heading">
-              <div>
-                <Filter size={18} />
-                <strong>Filter Business Performance</strong>
-              </div>
-
-              <button
-                type="button"
-                className="business-filter-reset"
-                onClick={resetBusinessFilters}
-                disabled={
-                  !filters.job_status &&
-                  !filters.machine &&
-                  !filters.operation_type
-                }
-              >
-                Reset Filters
-              </button>
-            </div>
-
-            <div className="business-filter-grid">
-
-              <div className="business-filter-control">
-                <label htmlFor="business-job-status">Job Status</label>
-                <select
-                  id="business-job-status"
-                  name="job_status"
-                  value={filters.job_status}
-                  onChange={handleFilterChange}
-                  disabled={filterOptionsLoading}
-                >
-                  <option value="">All Job Statuses</option>
-                  {filterOptions.job_status.map((status) => (
-                    <option key={status} value={status}>
-                      {status}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="business-filter-control">
-                <label htmlFor="business-machine">Machine</label>
-                <select
-                  id="business-machine"
-                  name="machine"
-                  value={filters.machine}
-                  onChange={handleFilterChange}
-                  disabled={filterOptionsLoading}
-                >
-                  <option value="">All Machines</option>
-                  {filterOptions.machines.map((machine) => (
-                    <option key={machine} value={machine}>
-                      {machine}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="business-filter-control">
-                <label htmlFor="business-operation">Operation Type</label>
-                <select
-                  id="business-operation"
-                  name="operation_type"
-                  value={filters.operation_type}
-                  onChange={handleFilterChange}
-                  disabled={filterOptionsLoading}
-                >
-                  <option value="">All Operation Types</option>
-                  {filterOptions.operation_types.map((operation) => (
-                    <option key={operation} value={operation}>
-                      {operation}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-            </div>
-
-            <div className="business-filter-status">
-              {filterOptionsLoading ? (
-                <span>Loading filter options...</span>
-              ) : (
-                <span>
-                  Showing {businessData?.filtered_records ?? 0} of{' '}
-                  {businessData?.dataset_records ?? 0} records
-                </span>
-              )}
-
-              {businessLoading && (
-                <span className="business-filter-loading">
-                  <LoaderCircle className="spin" size={14} />
-                  Updating data...
-                </span>
-              )}
-            </div>
-
-          </div>
-
           {businessLoading && !businessData ? (
             <div className="business-loading">
               <LoaderCircle className="spin" size={28} />
@@ -692,87 +615,188 @@ function App() {
             </div>
           ) : businessData ? (
             <>
-              {/* BUSINESS KPI CARDS */}
-              <div className="business-kpi-grid">
 
-                <div className="business-kpi-card">
-                  <div className="business-kpi-top">
-                    <span>TOTAL PRODUCTION COST</span>
-                    <IndianRupee size={19} />
+              {/* BUSINESS OVERVIEW: FILTERS LEFT, KPIs RIGHT */}
+              <div className="business-overview-layout">
+
+                {/* LEFT: BUSINESS FILTERS */}
+                <div className="business-filter-panel">
+
+                  <div className="business-filter-heading">
+                    <div>
+                      <Filter size={18} />
+                      <strong>Business Filters</strong>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="business-filter-reset"
+                      onClick={resetBusinessFilters}
+                      disabled={
+                        !filters.job_status &&
+                        !filters.machine &&
+                        !filters.operation_type
+                      }
+                    >
+                      Reset
+                    </button>
                   </div>
-                  <strong>
-                    {formatINR(
-                      businessData.kpis.total_production_cost_inr
+
+                  <div className="business-filter-grid">
+
+                    <div className="business-filter-control">
+                      <label htmlFor="business-job-status">Job Status</label>
+                      <select
+                        id="business-job-status"
+                        name="job_status"
+                        value={filters.job_status}
+                        onChange={handleFilterChange}
+                        disabled={filterOptionsLoading}
+                      >
+                        <option value="">All Job Statuses</option>
+                        {filterOptions.job_status.map((status) => (
+                          <option key={status} value={status}>
+                            {status}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="business-filter-control">
+                      <label htmlFor="business-machine">Machine</label>
+                      <select
+                        id="business-machine"
+                        name="machine"
+                        value={filters.machine}
+                        onChange={handleFilterChange}
+                        disabled={filterOptionsLoading}
+                      >
+                        <option value="">All Machines</option>
+                        {filterOptions.machines.map((machine) => (
+                          <option key={machine} value={machine}>
+                            {machine}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="business-filter-control">
+                      <label htmlFor="business-operation">Operation Type</label>
+                      <select
+                        id="business-operation"
+                        name="operation_type"
+                        value={filters.operation_type}
+                        onChange={handleFilterChange}
+                        disabled={filterOptionsLoading}
+                      >
+                        <option value="">All Operation Types</option>
+                        {filterOptions.operation_types.map((operation) => (
+                          <option key={operation} value={operation}>
+                            {operation}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                  </div>
+
+                  <div className="business-filter-status">
+                    {filterOptionsLoading ? (
+                      <span>Loading filter options...</span>
+                    ) : (
+                      <span>
+                        Showing {businessData?.filtered_records ?? 0} of{' '}
+                        {businessData?.dataset_records ?? 0} records
+                      </span>
                     )}
-                  </strong>
-                  <small>Overall manufacturing cost</small>
-                </div>
 
-                <div className="business-kpi-card">
-                  <div className="business-kpi-top">
-                    <span>PRODUCTION ACHIEVEMENT</span>
-                    <TrendingUp size={19} />
-                  </div>
-                  <strong>
-                    {businessData.kpis.production_achievement}%
-                  </strong>
-                  <small>Actual vs planned production</small>
-                </div>
-
-                <div className="business-kpi-card">
-                  <div className="business-kpi-top">
-                    <span>JOB COMPLETION RATE</span>
-                    <ClipboardCheck size={19} />
-                  </div>
-                  <strong>
-                    {businessData.kpis.completion_rate}%
-                  </strong>
-                  <small>
-                    {businessData.kpis.completed_jobs} of{' '}
-                    {businessData.kpis.total_jobs} jobs completed
-                  </small>
-                </div>
-
-                <div className="business-kpi-card">
-                  <div className="business-kpi-top">
-                    <span>MACHINE AVAILABILITY</span>
-                    <Gauge size={19} />
-                  </div>
-                  <strong>
-                    {businessData.kpis.machine_availability}%
-                  </strong>
-                  <small>Average recorded availability</small>
-                </div>
-
-                <div className="business-kpi-card">
-                  <div className="business-kpi-top">
-                    <span>ENERGY CONSUMPTION</span>
-                    <Zap size={19} />
-                  </div>
-                  <strong>
-                    {Number(
-                      businessData.kpis.total_energy_consumption_kwh
-                    ).toLocaleString('en-IN')}
-                  </strong>
-                  <small>kWh total consumption</small>
-                </div>
-
-                <div className="business-kpi-card">
-                  <div className="business-kpi-top">
-                    <span>AVERAGE COST PER UNIT</span>
-                    <Package size={19} />
-                  </div>
-                  <strong>
-                    {formatINR(
-                      businessData.kpis.average_cost_per_unit_inr
+                    {businessLoading && (
+                      <span className="business-filter-loading">
+                        <LoaderCircle className="spin" size={14} />
+                        Updating...
+                      </span>
                     )}
-                  </strong>
-                  <small>Average recorded unit cost</small>
+                  </div>
+
+                </div>
+
+                {/* RIGHT: ALL BUSINESS KPIs */}
+                <div className="business-kpi-area">
+
+                  <div className="business-kpi-grid">
+
+                    <div className="business-kpi-card">
+                      <div className="business-kpi-top">
+                        <span>TOTAL PRODUCTION COST</span>
+                        <IndianRupee size={19} />
+                      </div>
+                      <strong>
+                        {formatINR(businessData.kpis.total_production_cost_inr)}
+                      </strong>
+                      <small>Overall manufacturing cost</small>
+                    </div>
+
+                    <div className="business-kpi-card">
+                      <div className="business-kpi-top">
+                        <span>PRODUCTION ACHIEVEMENT</span>
+                        <TrendingUp size={19} />
+                      </div>
+                      <strong>{businessData.kpis.production_achievement}%</strong>
+                      <small>Actual vs planned production</small>
+                    </div>
+
+                    <div className="business-kpi-card">
+                      <div className="business-kpi-top">
+                        <span>JOB COMPLETION RATE</span>
+                        <ClipboardCheck size={19} />
+                      </div>
+                      <strong>{businessData.kpis.completion_rate}%</strong>
+                      <small>
+                        {businessData.kpis.completed_jobs} of{' '}
+                        {businessData.kpis.total_jobs} jobs completed
+                      </small>
+                    </div>
+
+                    <div className="business-kpi-card">
+                      <div className="business-kpi-top">
+                        <span>MACHINE AVAILABILITY</span>
+                        <Gauge size={19} />
+                      </div>
+                      <strong>{businessData.kpis.machine_availability}%</strong>
+                      <small>Average recorded availability</small>
+                    </div>
+
+                    <div className="business-kpi-card">
+                      <div className="business-kpi-top">
+                        <span>ENERGY CONSUMPTION</span>
+                        <Zap size={19} />
+                      </div>
+                      <strong>
+                        {Number(
+                          businessData.kpis.total_energy_consumption_kwh
+                        ).toLocaleString('en-IN')}
+                      </strong>
+                      <small>kWh total consumption</small>
+                    </div>
+
+                    <div className="business-kpi-card">
+                      <div className="business-kpi-top">
+                        <span>AVERAGE COST PER UNIT</span>
+                        <Package size={19} />
+                      </div>
+                      <strong>
+                        {formatINR(businessData.kpis.average_cost_per_unit_inr)}
+                      </strong>
+                      <small>Average recorded unit cost</small>
+                    </div>
+
+                  </div>
+
                 </div>
 
               </div>
 
-              {/* BUSINESS CHARTS */}
+              {/* MANUFACTURING CHARTS */}
               <div className="business-chart-grid">
 
                 {/* PRODUCTION PERFORMANCE */}
@@ -1119,7 +1143,7 @@ function App() {
               </div>
 
               {/* MACHINE PERFORMANCE SUMMARY */}
-              <div className="machine-summary-panel">
+              <div className="machine-summary-panel" id="manufacturing">
 
                 <div className="panel-heading">
                   <div>
@@ -1136,7 +1160,6 @@ function App() {
                 {machinePerformanceChartData.length > 0 ? (
                   <div className="machine-summary-grid">
 
-                    {/* BEST-PERFORMING MACHINE */}
                     <div className="machine-summary-card">
                       <div className="machine-summary-icon best">
                         <TrendingUp size={21} />
@@ -1153,7 +1176,6 @@ function App() {
                       </small>
                     </div>
 
-                    {/* LOWEST-PERFORMING MACHINE */}
                     <div className="machine-summary-card">
                       <div className="machine-summary-icon lowest">
                         <AlertTriangle size={21} />
@@ -1170,7 +1192,6 @@ function App() {
                       </small>
                     </div>
 
-                    {/* AVERAGE ACHIEVEMENT */}
                     <div className="machine-summary-card">
                       <div className="machine-summary-icon average">
                         <Gauge size={21} />
@@ -1283,8 +1304,8 @@ function App() {
 
         </section>
 
-        {/* PREDICTION WORKSPACE */}
-        <section className="workspace-grid">
+        {/* AI PREDICTION WORKSPACE */}
+        <section className="workspace-grid" id="predictions">
 
           {/* INPUT FORM */}
           <div className="panel input-panel">
@@ -1629,297 +1650,326 @@ function App() {
           </div>
         </section>
 
-        {/* MAINTENANCE INSIGHTS */}
-        <section className="panel maintenance-panel">
+        {/* MAINTENANCE INSIGHTS + PREDICTION HISTORY */}
+        <div className="maintenance-history-layout">
 
-          <div className="panel-heading">
-            <div>
-              <span className="eyebrow">OPERATIONAL INTELLIGENCE</span>
-              <h2>Maintenance Insights</h2>
-              <p>
-                Actionable maintenance recommendations based on saved
-                machine assessments.
-              </p>
-            </div>
+          {/* MAINTENANCE INSIGHTS */}
+          <section className="panel maintenance-panel">
 
-            <div className="maintenance-heading-icon">
-              <Lightbulb size={24} />
-            </div>
-          </div>
-
-          {recommendationError && (
-            <div className="error-message">
-              <AlertTriangle size={17} />
-              {recommendationError}
-            </div>
-          )}
-
-          {recommendationLoading ? (
-            <div className="chart-empty">
-              <LoaderCircle className="spin" size={28} />
-              <p>Generating maintenance insights...</p>
-            </div>
-          ) : assessments.length === 0 ? (
-            <div className="maintenance-empty">
-              <ClipboardCheck size={32} />
-              <h3>No Maintenance Insights Yet</h3>
-              <p>
-                Run a machine prediction to generate maintenance
-                recommendations.
-              </p>
-            </div>
-          ) : (
-            <>
-              <div className="maintenance-summary">
-
-                <div className="maintenance-summary-card">
-                  <span>TOTAL ASSESSMENTS</span>
-                  <strong>{assessments.length}</strong>
-                  <small>Saved machine assessments</small>
-                </div>
-
-                <div className="maintenance-summary-card">
-                  <span>TOTAL RECOMMENDATIONS</span>
-                  <strong>{totalRecommendations}</strong>
-                  <small>Suggested operational actions</small>
-                </div>
-
-                <div className="maintenance-summary-card">
-                  <span>HIGH-RISK ASSESSMENTS</span>
-                  <strong>
-                    {assessments.filter(
-                      (item) => item.risk_level === 'High'
-                    ).length}
-                  </strong>
-                  <small>Require closer attention</small>
-                </div>
-
+            <div className="panel-heading">
+              <div>
+                <span className="eyebrow">OPERATIONAL INTELLIGENCE</span>
+                <h2>Maintenance Insights</h2>
+                <p>
+                  Actionable maintenance recommendations based on saved
+                  machine assessments.
+                </p>
               </div>
 
-              <div className="maintenance-assessment-list">
+              <div className="maintenance-heading-icon">
+                <Lightbulb size={24} />
+              </div>
+            </div>
 
-                {assessments.map((assessment) => (
-                  <article
-                    className="maintenance-assessment"
-                    key={assessment.id}
-                  >
+            {recommendationError && (
+              <div className="error-message">
+                <AlertTriangle size={17} />
+                {recommendationError}
+              </div>
+            )}
 
-                    <div className="maintenance-assessment-header">
+            {recommendationLoading ? (
+              <div className="chart-empty">
+                <LoaderCircle className="spin" size={28} />
+                <p>Generating maintenance insights...</p>
+              </div>
+            ) : assessments.length === 0 ? (
+              <div className="maintenance-empty">
+                <ClipboardCheck size={32} />
+                <h3>No Maintenance Insights Yet</h3>
+                <p>
+                  Run a machine prediction to generate maintenance
+                  recommendations.
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="maintenance-summary">
 
-                      <div className="maintenance-record">
-                        <div className="maintenance-record-icon">
-                          <Wrench size={19} />
-                        </div>
+                  <div className="maintenance-summary-card">
+                    <span>TOTAL ASSESSMENTS</span>
+                    <strong>{assessments.length}</strong>
+                    <small>Saved machine assessments</small>
+                  </div>
 
-                        <div>
-                          <strong>Machine Assessment #{assessment.id}</strong>
-                          <small>{formatDate(assessment.date)}</small>
-                        </div>
-                      </div>
+                  <div className="maintenance-summary-card">
+                    <span>TOTAL RECOMMENDATIONS</span>
+                    <strong>{totalRecommendations}</strong>
+                    <small>Suggested operational actions</small>
+                  </div>
 
-                      <span className={
-                        `maintenance-risk ${getPriorityClass(assessment.risk_level)}`
-                      }>
-                        {assessment.risk_level} Risk
-                      </span>
+                  <div className="maintenance-summary-card">
+                    <span>HIGH-RISK ASSESSMENTS</span>
+                    <strong>
+                      {assessments.filter(
+                        (item) => item.risk_level === 'High'
+                      ).length}
+                    </strong>
+                    <small>Require closer attention</small>
+                  </div>
 
-                    </div>
+                </div>
 
-                    <div className="maintenance-priority">
-                      <ShieldAlert size={17} />
-                      <div>
-                        <span>Maintenance Priority</span>
-                        <strong>{assessment.priority}</strong>
-                      </div>
-                    </div>
+                <div className="maintenance-assessment-list">
 
-                    <div className="maintenance-result-meta">
-                      <span>
-                        Prediction: <strong>{assessment.result}</strong>
-                      </span>
-                      <span>
-                        Failure probability:{' '}
-                        <strong>
-                          {assessment.failure_probability_percentage}%
-                        </strong>
-                      </span>
-                    </div>
+                  {assessments.map((assessment) => (
+                    <article
+                      className="maintenance-assessment"
+                      key={assessment.id}
+                    >
 
-                    <div className="maintenance-recommendations">
+                      <div className="maintenance-assessment-header">
 
-                      {assessment.recommendations?.map(
-                        (recommendation, index) => (
-                          <div
-                            className="maintenance-recommendation"
-                            key={`${assessment.id}-${index}`}
-                          >
-
-                            <div className="recommendation-topline">
-                              <div>
-                                <span className="recommendation-category">
-                                  {recommendation.category}
-                                </span>
-                                <h3>{recommendation.title}</h3>
-                              </div>
-
-                              <span className={
-                                `recommendation-priority ${getPriorityClass(recommendation.priority)}`
-                              }>
-                                {recommendation.priority}
-                              </span>
-                            </div>
-
-                            <div className="recommendation-reason">
-                              <strong>Why this matters</strong>
-                              <p>{recommendation.reason}</p>
-                            </div>
-
-                            <div className="recommendation-action">
-                              <CheckCircle2 size={17} />
-                              <div>
-                                <strong>Suggested Action</strong>
-                                <p>{recommendation.action}</p>
-                              </div>
-                            </div>
-
+                        <div className="maintenance-record">
+                          <div className="maintenance-record-icon">
+                            <Wrench size={19} />
                           </div>
-                        )
-                      )}
+
+                          <div>
+                            <strong>Machine Assessment #{assessment.id}</strong>
+                            <small>{formatDate(assessment.date)}</small>
+                          </div>
+                        </div>
+
+                        <span className={
+                          `maintenance-risk ${getPriorityClass(assessment.risk_level)}`
+                        }>
+                          {assessment.risk_level} Risk
+                        </span>
+
+                      </div>
+
+                      <div className="maintenance-priority">
+                        <ShieldAlert size={17} />
+                        <div>
+                          <span>Maintenance Priority</span>
+                          <strong>{assessment.priority}</strong>
+                        </div>
+                      </div>
+
+                      <div className="maintenance-result-meta">
+                        <span>
+                          Prediction: <strong>{assessment.result}</strong>
+                        </span>
+                        <span>
+                          Failure probability:{' '}
+                          <strong>
+                            {assessment.failure_probability_percentage}%
+                          </strong>
+                        </span>
+                      </div>
+
+                      <div className="maintenance-recommendations">
+
+                        {assessment.recommendations?.map(
+                          (recommendation, index) => (
+                            <div
+                              className="maintenance-recommendation"
+                              key={`${assessment.id}-${index}`}
+                            >
+
+                              <div className="recommendation-topline">
+                                <div>
+                                  <span className="recommendation-category">
+                                    {recommendation.category}
+                                  </span>
+                                  <h3>{recommendation.title}</h3>
+                                </div>
+
+                                <span className={
+                                  `recommendation-priority ${getPriorityClass(recommendation.priority)}`
+                                }>
+                                  {recommendation.priority}
+                                </span>
+                              </div>
+
+                              <div className="recommendation-reason">
+                                <strong>Why this matters</strong>
+                                <p>{recommendation.reason}</p>
+                              </div>
+
+                              <div className="recommendation-action">
+                                <CheckCircle2 size={17} />
+                                <div>
+                                  <strong>Suggested Action</strong>
+                                  <p>{recommendation.action}</p>
+                                </div>
+                              </div>
+
+                            </div>
+                          )
+                        )}
+
+                      </div>
+
+                    </article>
+                  ))}
+
+                </div>
+              </>
+            )}
+
+          </section>
+
+          {/* PREDICTION HISTORY */}
+          <section className="panel history-panel">
+
+            <div className="panel-heading">
+              <div>
+                <span className="eyebrow">RECENT ACTIVITY</span>
+                <h2>Prediction History</h2>
+                <p>Your saved machine failure assessments.</p>
+              </div>
+
+              <div className="history-heading-actions">
+                <Clock size={23} />
+
+                {history.length > 0 && (
+                  <button
+                    type="button"
+                    className="reset-button"
+                    onClick={clearHistory}
+                    disabled={deletingPredictionId !== null}
+                  >
+                    Clear History
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {historyError && (
+              <div className="error-message">
+                <AlertTriangle size={17} />
+                {historyError}
+              </div>
+            )}
+
+            {historyLoading ? (
+              <div className="chart-empty">
+                <LoaderCircle className="spin" size={28} />
+                <p>Loading saved prediction history...</p>
+              </div>
+            ) : history.length === 0 ? (
+              <div className="chart-empty">
+                <Activity size={30} />
+                <p>
+                  No prediction history yet. Run your first prediction.
+                </p>
+              </div>
+            ) : (
+              <div className="history-list">
+
+                {history.map((item) => (
+                  <div className="history-item" key={item.id}>
+
+                    <div className="history-info">
+
+                      <div className="history-title">
+                        {item.prediction === 1 ? (
+                          <AlertTriangle size={18} />
+                        ) : (
+                          <CheckCircle2 size={18} />
+                        )}
+
+                        <strong>{item.result}</strong>
+
+                        <span className={
+                          item.prediction === 1
+                            ? 'history-status danger'
+                            : 'history-status safe'
+                        }>
+                          {item.prediction === 1 ? 'Failure' : 'Normal'}
+                        </span>
+                      </div>
+
+                      <div className="history-metadata">
+                        <span>
+                          <Hash size={13} />
+                          ID #{item.id}
+                        </span>
+
+                        <span>
+                          <CalendarDays size={13} />
+                          {formatDate(item.date)}
+                        </span>
+
+                        <span>
+                          <Cpu size={13} />
+                          Type {item.inputs?.type || 'N/A'}
+                        </span>
+                      </div>
+
+                      <small className="history-parameters">
+                        Speed: {item.inputs?.rotational_speed_rpm ?? 'N/A'} RPM
+                        {' · '}
+                        Torque: {item.inputs?.torque_nm ?? 'N/A'} Nm
+                        {' · '}
+                        Tool Wear: {item.inputs?.tool_wear_min ?? 'N/A'} min
+                      </small>
 
                     </div>
 
-                  </article>
+                    <div className="history-actions">
+
+                      <div className="history-probability">
+                        <strong>
+                          {item.failure_probability_percentage ?? 0}%
+                        </strong>
+                        <small>Failure probability</small>
+                      </div>
+
+                      <div className="history-action-buttons">
+
+                        <button
+                          type="button"
+                          className="view-details-button"
+                          onClick={() => setSelectedHistoryItem(item)}
+                        >
+                          <Eye size={15} />
+                          View Details
+                        </button>
+
+                        <button
+                          type="button"
+                          className="delete-history-button"
+                          onClick={() => deletePrediction(item.id)}
+                          disabled={deletingPredictionId !== null}
+                          title={`Delete prediction #${item.id}`}
+                          aria-label={`Delete prediction #${item.id}`}
+                        >
+                          {deletingPredictionId === item.id ? (
+                            <LoaderCircle className="spin" size={16} />
+                          ) : (
+                            <Trash2 size={16} />
+                          )}
+                          {deletingPredictionId === item.id
+                            ? 'Deleting...'
+                            : 'Delete'}
+                        </button>
+
+                      </div>
+
+                    </div>
+
+                  </div>
                 ))}
 
               </div>
-            </>
-          )}
+            )}
 
-        </section>
+          </section>
 
-        {/* PREDICTION HISTORY */}
-        <section className="panel history-panel">
-
-          <div className="panel-heading">
-            <div>
-              <span className="eyebrow">RECENT ACTIVITY</span>
-              <h2>Prediction History</h2>
-              <p>Your saved machine failure assessments.</p>
-            </div>
-
-            <div className="history-heading-actions">
-              <Clock size={23} />
-
-              {history.length > 0 && (
-                <button
-                  type="button"
-                  className="reset-button"
-                  onClick={clearHistory}
-                >
-                  Clear History
-                </button>
-              )}
-            </div>
-          </div>
-
-          {historyError && (
-            <div className="error-message">
-              <AlertTriangle size={17} />
-              {historyError}
-            </div>
-          )}
-
-          {historyLoading ? (
-            <div className="chart-empty">
-              <LoaderCircle className="spin" size={28} />
-              <p>Loading saved prediction history...</p>
-            </div>
-          ) : history.length === 0 ? (
-            <div className="chart-empty">
-              <Activity size={30} />
-              <p>
-                No prediction history yet. Run your first prediction.
-              </p>
-            </div>
-          ) : (
-            <div className="history-list">
-
-              {history.map((item) => (
-                <div className="history-item" key={item.id}>
-
-                  <div className="history-info">
-
-                    <div className="history-title">
-                      {item.prediction === 1 ? (
-                        <AlertTriangle size={18} />
-                      ) : (
-                        <CheckCircle2 size={18} />
-                      )}
-
-                      <strong>{item.result}</strong>
-
-                      <span className={
-                        item.prediction === 1
-                          ? 'history-status danger'
-                          : 'history-status safe'
-                      }>
-                        {item.prediction === 1 ? 'Failure' : 'Normal'}
-                      </span>
-                    </div>
-
-                    <div className="history-metadata">
-                      <span>
-                        <Hash size={13} />
-                        ID #{item.id}
-                      </span>
-
-                      <span>
-                        <CalendarDays size={13} />
-                        {formatDate(item.date)}
-                      </span>
-
-                      <span>
-                        <Cpu size={13} />
-                        Type {item.inputs?.type || 'N/A'}
-                      </span>
-                    </div>
-
-                    <small className="history-parameters">
-                      Speed: {item.inputs?.rotational_speed_rpm ?? 'N/A'} RPM
-                      {' · '}
-                      Torque: {item.inputs?.torque_nm ?? 'N/A'} Nm
-                      {' · '}
-                      Tool Wear: {item.inputs?.tool_wear_min ?? 'N/A'} min
-                    </small>
-
-                  </div>
-
-                  <div className="history-actions">
-
-                    <div className="history-probability">
-                      <strong>
-                        {item.failure_probability_percentage ?? 0}%
-                      </strong>
-                      <small>Failure probability</small>
-                    </div>
-
-                    <button
-                      type="button"
-                      className="view-details-button"
-                      onClick={() => setSelectedHistoryItem(item)}
-                    >
-                      <Eye size={15} />
-                      View Details
-                    </button>
-
-                  </div>
-
-                </div>
-              ))}
-
-            </div>
-          )}
-        </section>
+        </div>
 
         {/* HISTORY DETAILS MODAL */}
         {selectedHistoryItem && (
